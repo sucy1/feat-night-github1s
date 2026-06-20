@@ -8,6 +8,7 @@ import { ConnectToGitLab } from './gitlab-auth';
 import { renderNotification } from './notification';
 import { createProductConfiguration } from './product';
 import { createVSCodeWebConfig, createWorkbenchOptions, Platform } from './config';
+import { SearchBox } from './SearchBox';
 
 const resolvePlatformState = (): [Platform, string] => {
 	const hostname = window.location.hostname;
@@ -71,6 +72,22 @@ if (!DEV_VSCODE) {
 	document.body.appendChild(scriptElement);
 }
 
+const resolveWorkspaceScheme = (platform: Platform): string => {
+	if (platform === Platform.GitLab) {
+		return 'gitlab1s';
+	}
+	if (platform === Platform.Bitbucket) {
+		return 'bitbucket1s';
+	}
+	if (platform === Platform.npm) {
+		return 'npmjs1s';
+	}
+	const isOnlineEditor = repository === 'editor';
+	return isOnlineEditor ? 'github1s' : repository ? 'github1s' : 'ossinsight';
+};
+
+const workspaceScheme = resolveWorkspaceScheme(platform);
+
 dynamicImport(resolveVscodeUrl('vs/workbench/workbench.web.main.internal.js')).then(({ create, env, URI }) => {
 	const resolveWorkspace = (workspace: any) => {
 		if (workspace?.folderUri) {
@@ -96,6 +113,12 @@ dynamicImport(resolveVscodeUrl('vs/workbench/workbench.web.main.internal.js')).t
 		open: () => Promise.resolve(false),
 	};
 
-	create(document.body, { workspaceProvider, ...vscodeWebConfig });
+	const workbench = create(document.body, { workspaceProvider, ...vscodeWebConfig });
+
+	if (repository) {
+		globalThis._VSCODE_WEB_SEARCHBOX = workbench;
+		new SearchBox(workspaceScheme, repository);
+	}
+
 	env.getUriScheme().then((scheme: any) => globalThis._VSCODE_WEB.onWorkbenchReady?.(scheme));
 });

@@ -15,3 +15,11 @@ declare const AVAILABLE_LANGUAGES: string[];
 /* eslint-disable no-var */
 declare var dynamicImport: (url: string) => Promise<any>;
 declare var _VSCODE_FILE_ROOT: string;
+
+interface VSCodeWebSearchBox {
+	commands: {
+		executeCommand: (command: string, ...args: any[]) => Promise<any>;
+	};
+}
+
+declare var _VSCODE_WEB_SEARCHBOX: VSCodeWebSearchBox | undefined;
