@@ -4,10 +4,12 @@
  */
 
 import './SearchBox.css';
-import { searchFiles, highlightMatch, FuzzyMatchResult } from './search-utils';
+import { searchFiles, highlightMatch, FuzzyMatchResult, groupResultsByDirectory, GroupedResult } from './search-utils';
 
 const SEARCH_ICON_SVG = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-.82 4.74a6 6 0 1 1 1.06-1.06l3.04 3.04a.75.75 0 1 1-1.06 1.06l-3.04-3.04Z"/></svg>`;
 const FILE_ICON_SVG = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M6 1a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V5.628a2 2 0 0 0-.586-1.414L9.786 1.586A2 2 0 0 0 8.372 1H6Zm-.5 2a.5.5 0 0 1 .5-.5h2v2a1 1 0 0 0 1 1h2.5v7a.5.5 0 0 1-.5.5H6a.5.5 0 0 1-.5-.5V3Z"/></svg>`;
+const FOLDER_ICON_SVG = `<svg viewBox="0 0 16 16" fill="currentColor"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3.382a.5.5 0 0 1 .384.176L7.555 3.5h5.945a.5.5 0 0 1 .5.5v7.5A1.5 1.5 0 0 1 12.5 13h-10A1.5 1.5 0 0 1 1 11.5v-8Zm1.5-.5a.5.5 0 0 0-.5.5v1h4.098L5.118 3.176A.5.5 0 0 0 4.882 3H2.5Z"/></svg>`;
+const REFRESH_ICON_SVG = `<svg viewBox="0 0 16 16" fill="currentColor" title="Refresh"><path d="M8 2a6 6 0 0 0-4.95 9.293.75.75 0 0 0 1.154-.96A4.5 4.5 0 1 1 8 12.5a4.48 4.48 0 0 1-3.182-1.318l.572-.572a.75.75 0 1 0-1.06-1.06L2.25 10.64V13a.75.75 0 0 0 1.5 0v-1.327A6 6 0 0 0 8 14 6 6 0 1 0 8 2Z"/></svg>`;
 
 export class SearchBox {
 	private visible = false;
@@ -16,20 +18,25 @@ export class SearchBox {
 	private filesLoading = false;
 	private selectedIndex = 0;
 	private currentResults: FuzzyMatchResult[] = [];
+	private currentGrouped: GroupedResult[] = [];
+	private flatItems: { type: 'group' | 'item'; groupIdx?: number; itemIdx?: number; path?: string }[] = [];
 	private overlayEl: HTMLDivElement;
 	private containerEl: HTMLDivElement;
 	private inputEl: HTMLInputElement;
 	private resultsEl: HTMLDivElement;
+	private refreshBtnEl: HTMLButtonElement;
+	private fileTreeListener?: () => void;
 
 	constructor(
 		private scheme: string,
 		private repository: string,
 	) {
-		const { overlayEl, containerEl, inputEl, resultsEl } = this.createDOM();
+		const { overlayEl, containerEl, inputEl, resultsEl, refreshBtnEl } = this.createDOM();
 		this.overlayEl = overlayEl;
 		this.containerEl = containerEl;
 		this.inputEl = inputEl;
 		this.resultsEl = resultsEl;
+		this.refreshBtnEl = refreshBtnEl;
 		document.body.appendChild(this.overlayEl);
 		document.body.appendChild(this.containerEl);
 		this.bindEvents();
@@ -62,13 +69,20 @@ export class SearchBox {
 		inputEl.spellcheck = false;
 		inputWrapper.appendChild(inputEl);
 
+		const refreshBtnEl = document.createElement('button');
+		refreshBtnEl.className = 'search-box-refresh-btn';
+		refreshBtnEl.type = 'button';
+		refreshBtnEl.title = 'Refresh file tree (Ctrl/Cmd+R)';
+		refreshBtnEl.innerHTML = REFRESH_ICON_SVG;
+		inputWrapper.appendChild(refreshBtnEl);
+
 		const resultsEl = document.createElement('div');
 		resultsEl.className = 'search-box-results';
 
 		containerEl.appendChild(inputWrapper);
 		containerEl.appendChild(resultsEl);
 
-		return { overlayEl, containerEl, inputEl, resultsEl };
+		return { overlayEl, containerEl, inputEl, resultsEl, refreshBtnEl };
 	}
 
 	private bindEvents() {
@@ -78,11 +92,23 @@ export class SearchBox {
 			this.onInput();
 		});
 
+		this.refreshBtnEl.addEventListener('click', (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this.refreshFileTree();
+		});
+
 		this.containerEl.addEventListener('keydown', (e) => {
 			if (e.key === 'Escape') {
 				e.preventDefault();
 				e.stopPropagation();
 				this.hide();
+				return;
+			}
+			if ((e.ctrlKey || e.metaKey) && e.key === 'r') {
+				e.preventDefault();
+				e.stopPropagation();
+				this.refreshFileTree();
 				return;
 			}
 			if (e.key === 'ArrowDown') {
@@ -115,7 +141,10 @@ export class SearchBox {
 				const items = this.resultsEl.querySelectorAll('.search-box-result-item');
 				items.forEach((item) => item.classList.remove('selected'));
 				target.classList.add('selected');
-				this.selectedIndex = Array.from(items).indexOf(target);
+				const flatIdx = this.flatItems.findIndex((item) => item.type === 'item' && item.path === target.dataset.path);
+				if (flatIdx >= 0) {
+					this.selectedIndex = flatIdx;
+				}
 			}
 		});
 	}
@@ -139,6 +168,8 @@ export class SearchBox {
 		this.inputEl.value = '';
 		this.selectedIndex = 0;
 		this.currentResults = [];
+		this.currentGrouped = [];
+		this.flatItems = [];
 		this.resultsEl.innerHTML = '';
 
 		if (!this.filesLoaded && !this.filesLoading) {
@@ -159,18 +190,44 @@ export class SearchBox {
 		this.inputEl.value = '';
 	}
 
+	/**
+	 *
+	 */
+	public refreshFileTree() {
+		this.filesLoaded = false;
+		this.files = [];
+		this.loadFileTree();
+	}
+
+	/**
+	 *
+	 * @param listener
+	 */
+	public onFileTreeChange(listener: () => void) {
+		this.fileTreeListener = listener;
+	}
+
 	private async loadFileTree() {
 		this.filesLoading = true;
 		this.resultsEl.innerHTML = '<div class="search-box-loading">Loading file tree...</div>';
+		this.refreshBtnEl.style.opacity = this.filesLoading ? '0.4' : '0.6';
+		(this.refreshBtnEl as HTMLButtonElement).disabled = this.filesLoading;
 
 		try {
 			const files = await this.fetchFileTree();
 			this.files = files;
 			this.filesLoaded = true;
 			this.filesLoading = false;
+			this.refreshBtnEl.style.opacity = '0.6';
+			(this.refreshBtnEl as HTMLButtonElement).disabled = false;
+			if (this.fileTreeListener) {
+				this.fileTreeListener();
+			}
 			this.onInput();
 		} catch {
 			this.filesLoading = false;
+			this.refreshBtnEl.style.opacity = '0.6';
+			(this.refreshBtnEl as HTMLButtonElement).disabled = false;
 			this.resultsEl.innerHTML = '<div class="search-box-empty">Failed to load file tree</div>';
 		}
 	}
@@ -275,8 +332,32 @@ export class SearchBox {
 			this.currentResults = searchFiles(query, this.files);
 		}
 
-		this.selectedIndex = 0;
+		this.currentGrouped = groupResultsByDirectory(this.currentResults);
+		this.flatItems = this.buildFlatItems(this.currentGrouped);
+		this.selectedIndex = this.findFirstSelectableIndex();
 		this.renderResults();
+	}
+
+	private buildFlatItems(
+		grouped: GroupedResult[],
+	): { type: 'group' | 'item'; groupIdx?: number; itemIdx?: number; path?: string }[] {
+		const flat: { type: 'group' | 'item'; groupIdx?: number; itemIdx?: number; path?: string }[] = [];
+		for (let g = 0; g < grouped.length; g++) {
+			flat.push({ type: 'group', groupIdx: g });
+			for (let i = 0; i < grouped[g].results.length; i++) {
+				flat.push({ type: 'item', groupIdx: g, itemIdx: i, path: grouped[g].results[i].path });
+			}
+		}
+		return flat;
+	}
+
+	private findFirstSelectableIndex(): number {
+		for (let i = 0; i < this.flatItems.length; i++) {
+			if (this.flatItems[i].type === 'item') {
+				return i;
+			}
+		}
+		return 0;
 	}
 
 	private renderResults() {
@@ -288,17 +369,28 @@ export class SearchBox {
 			return;
 		}
 
-		this.resultsEl.innerHTML = this.currentResults
-			.map((result, index) => {
-				const isSelected = index === this.selectedIndex ? ' selected' : '';
-				const dirPath = result.path.includes('/') ? result.path.slice(0, result.path.lastIndexOf('/')) : '';
-				const basename = result.path.slice(Math.max(result.path.lastIndexOf('/') + 1, 0));
-				const highlightedPath = highlightMatch(basename, this.getMatchIndicesForBasename(result));
-				const dirHtml = dirPath ? `<span class="search-box-file-dir">${escapeHtml(dirPath)}</span>` : '';
+		let html = '';
+		for (let g = 0; g < this.currentGrouped.length; g++) {
+			const group = this.currentGrouped[g];
+			const dirLabel = group.directory || '(root)';
+			html += `<div class="search-box-group-header" data-group-idx="${g}"><span class="search-box-folder-icon">${FOLDER_ICON_SVG}</span><span class="search-box-group-label">${escapeHtml(dirLabel)}</span><span class="search-box-group-count">${group.results.length}</span></div>`;
 
-				return `<div class="search-box-result-item${isSelected}" data-path="${escapeHtml(result.path)}"><span class="search-box-file-icon">${FILE_ICON_SVG}</span><span class="search-box-file-path">${highlightedPath}</span>${dirHtml}</div>`;
-			})
-			.join('');
+			for (let i = 0; i < group.results.length; i++) {
+				const result = group.results[i];
+				const flatIdx = this.flatItems.findIndex(
+					(item) => item.type === 'item' && item.groupIdx === g && item.itemIdx === i,
+				);
+				const isSelected = flatIdx === this.selectedIndex ? ' selected' : '';
+				const basename = result.path.slice(result.path.lastIndexOf('/') + 1);
+				const highlightedPath = highlightMatch(basename, this.getMatchIndicesForBasename(result));
+				const fullDir = result.path.includes('/') ? result.path.slice(0, result.path.lastIndexOf('/')) : '';
+				const dirHtml = fullDir ? `<span class="search-box-file-dir">${escapeHtml(fullDir)}</span>` : '';
+
+				html += `<div class="search-box-result-item${isSelected}" data-path="${escapeHtml(result.path)}" data-group-idx="${g}" data-item-idx="${i}"><span class="search-box-file-icon">${FILE_ICON_SVG}</span><span class="search-box-file-path">${highlightedPath}</span>${dirHtml}</div>`;
+			}
+		}
+
+		this.resultsEl.innerHTML = html;
 	}
 
 	private getMatchIndicesForBasename(result: FuzzyMatchResult): number[] {
@@ -306,24 +398,45 @@ export class SearchBox {
 			return [];
 		}
 
-		const basenameStart = Math.max(result.path.lastIndexOf('/') + 1, 0);
+		const basenameStart = result.path.lastIndexOf('/') + 1;
 		return result.matchIndices.filter((idx) => idx >= basenameStart).map((idx) => idx - basenameStart);
 	}
 
 	private selectNext() {
-		if (this.currentResults.length === 0) {
+		if (this.flatItems.length === 0) {
 			return;
 		}
-		this.selectedIndex = (this.selectedIndex + 1) % this.currentResults.length;
+		for (let i = this.selectedIndex + 1; i < this.flatItems.length; i++) {
+			if (this.flatItems[i].type === 'item') {
+				this.selectedIndex = i;
+				this.renderResults();
+				this.scrollToSelected();
+				return;
+			}
+		}
+		this.selectedIndex = this.findFirstSelectableIndex();
 		this.renderResults();
 		this.scrollToSelected();
 	}
 
 	private selectPrevious() {
-		if (this.currentResults.length === 0) {
+		if (this.flatItems.length === 0) {
 			return;
 		}
-		this.selectedIndex = (this.selectedIndex - 1 + this.currentResults.length) % this.currentResults.length;
+		for (let i = this.selectedIndex - 1; i >= 0; i--) {
+			if (this.flatItems[i].type === 'item') {
+				this.selectedIndex = i;
+				this.renderResults();
+				this.scrollToSelected();
+				return;
+			}
+		}
+		for (let i = this.flatItems.length - 1; i >= 0; i--) {
+			if (this.flatItems[i].type === 'item') {
+				this.selectedIndex = i;
+				break;
+			}
+		}
 		this.renderResults();
 		this.scrollToSelected();
 	}
@@ -336,11 +449,11 @@ export class SearchBox {
 	}
 
 	private openSelectedFile() {
-		if (this.currentResults.length === 0 || this.selectedIndex >= this.currentResults.length) {
+		const flat = this.flatItems[this.selectedIndex];
+		if (!flat || flat.type !== 'item' || flat.path === undefined) {
 			return;
 		}
-		const filePath = this.currentResults[this.selectedIndex].path;
-		this.openFile(filePath);
+		this.openFile(flat.path);
 	}
 
 	private openFile(filePath: string) {

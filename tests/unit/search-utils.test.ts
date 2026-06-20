@@ -1,4 +1,4 @@
-import { fuzzyMatch, searchFiles, highlightMatch } from '../../src/search-utils';
+import { fuzzyMatch, searchFiles, highlightMatch, groupResultsByDirectory } from '../../src/search-utils';
 
 describe('fuzzyMatch', () => {
 	it('should match exact file name', () => {
@@ -142,5 +142,76 @@ describe('highlightMatch', () => {
 	it('should highlight non-consecutive matches', () => {
 		const result = highlightMatch('config.ts', [0, 3]);
 		expect(result).toBe('<strong>c</strong>on<strong>f</strong>ig.ts');
+	});
+});
+
+describe('groupResultsByDirectory', () => {
+	it('should group files by directory', () => {
+		const results = [
+			{ path: 'src/a.ts', score: 10, matchIndices: [] },
+			{ path: 'src/b.ts', score: 8, matchIndices: [] },
+			{ path: 'README.md', score: 15, matchIndices: [] },
+		];
+
+		const grouped = groupResultsByDirectory(results);
+		expect(grouped.length).toBe(2);
+		expect(grouped[0].directory).toBe('');
+		expect(grouped[0].results.length).toBe(1);
+		expect(grouped[0].results[0].path).toBe('README.md');
+		expect(grouped[1].directory).toBe('src');
+		expect(grouped[1].results.length).toBe(2);
+		expect(grouped[1].results[0].path).toBe('src/a.ts');
+		expect(grouped[1].results[1].path).toBe('src/b.ts');
+	});
+
+	it('should sort groups by depth first then alphabetically', () => {
+		const results = [
+			{ path: 'src/providers/a.ts', score: 5, matchIndices: [] },
+			{ path: 'src/a.ts', score: 5, matchIndices: [] },
+			{ path: 'test/z.ts', score: 5, matchIndices: [] },
+			{ path: 'README.md', score: 5, matchIndices: [] },
+		];
+
+		const grouped = groupResultsByDirectory(results);
+		expect(grouped.map((g) => g.directory)).toEqual(['', 'src', 'test', 'src/providers']);
+	});
+
+	it('should sort results within each group by score descending', () => {
+		const results = [
+			{ path: 'src/b.ts', score: 3, matchIndices: [] },
+			{ path: 'src/a.ts', score: 10, matchIndices: [] },
+			{ path: 'src/c.ts', score: 7, matchIndices: [] },
+		];
+
+		const grouped = groupResultsByDirectory(results);
+		expect(grouped.length).toBe(1);
+		expect(grouped[0].results.map((r) => r.path)).toEqual(['src/a.ts', 'src/c.ts', 'src/b.ts']);
+	});
+
+	it('should handle empty input', () => {
+		expect(groupResultsByDirectory([])).toEqual([]);
+	});
+
+	it('should handle root-level files with no directories', () => {
+		const results = [
+			{ path: 'a.ts', score: 1, matchIndices: [] },
+			{ path: 'b.ts', score: 2, matchIndices: [] },
+		];
+		const grouped = groupResultsByDirectory(results);
+		expect(grouped.length).toBe(1);
+		expect(grouped[0].directory).toBe('');
+		expect(grouped[0].results.map((r) => r.path)).toEqual(['b.ts', 'a.ts']);
+	});
+
+	it('should handle deeply nested files', () => {
+		const results = [
+			{ path: 'a/b/c/d.ts', score: 1, matchIndices: [] },
+			{ path: 'a/b/x.ts', score: 2, matchIndices: [] },
+		];
+
+		const grouped = groupResultsByDirectory(results);
+		expect(grouped.length).toBe(2);
+		expect(grouped[0].directory).toBe('a/b');
+		expect(grouped[1].directory).toBe('a/b/c');
 	});
 });

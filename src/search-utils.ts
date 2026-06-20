@@ -9,6 +9,11 @@ export interface FuzzyMatchResult {
 	matchIndices: number[];
 }
 
+export interface GroupedResult {
+	directory: string;
+	results: FuzzyMatchResult[];
+}
+
 const CHAR_SCORE_MATCH = 1;
 const CHAR_SCORE_CONSECUTIVE = 3;
 const CHAR_SCORE_WORD_START = 5;
@@ -131,6 +136,47 @@ export function searchFiles(query: string, files: string[], maxResults = 50): Fu
 	results.sort((a, b) => b.score - a.score);
 
 	return results.slice(0, maxResults);
+}
+
+/**
+ *
+ * @param results
+ */
+export function groupResultsByDirectory(results: FuzzyMatchResult[]): GroupedResult[] {
+	const groups = new Map<string, FuzzyMatchResult[]>();
+
+	for (const result of results) {
+		const dir = getDirname(result.path);
+		if (!groups.has(dir)) {
+			groups.set(dir, []);
+		}
+		groups.get(dir)!.push(result);
+	}
+
+	const grouped: GroupedResult[] = Array.from(groups.entries()).map(([directory, dirResults]) => ({
+		directory,
+		results: dirResults.sort((a, b) => b.score - a.score),
+	}));
+
+	grouped.sort((a, b) => {
+		const depthA = a.directory ? a.directory.split('/').length : 0;
+		const depthB = b.directory ? b.directory.split('/').length : 0;
+		if (depthA !== depthB) {
+			return depthA - depthB;
+		}
+		return a.directory.localeCompare(b.directory);
+	});
+
+	return grouped;
+}
+
+/**
+ *
+ * @param filePath
+ */
+function getDirname(filePath: string): string {
+	const idx = filePath.lastIndexOf('/');
+	return idx >= 0 ? filePath.slice(0, idx) : '';
 }
 
 /**

@@ -145,3 +145,71 @@
 	text-align: center;
 	opacity: 0.6;
 }
+
+.search-box-group-header {
+	display: flex;
+	align-items: center;
+	padding: 6px 10px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--vscode-descriptionForeground, #969696);
+	background: var(--vscode-list-hoverBackground, transparent);
+	text-transform: uppercase;
+	letter-spacing: 0.5px;
+	opacity: 0.85;
+	user-select: none;
+	border-top: 1px solid var(--vscode-widget-border, transparent);
+}
+
+.search-box-group-header:first-child {
+	border-top: none;
+}
+
+.search-box-group-header .search-box-folder-icon {
+	width: 14px;
+	height: 14px;
+	margin-right: 6px;
+	opacity: 0.8;
+	flex-shrink: 0;
+}
+
+.search-box-group-header .search-box-group-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+}
+
+.search-box-group-header .search-box-group-count {
+	flex-shrink: 0;
+	font-size: 11px;
+	opacity: 0.7;
+	margin-left: 8px;
+}
+
+.search-box-input-wrapper .search-box-refresh-btn {
+	flex-shrink: 0;
+	width: 24px;
+	height: 24px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	opacity: 0.6;
+	border: none;
+	background: transparent;
+	padding: 3px;
+	border-radius: 3px;
+	color: inherit;
+}
+
+.search-box-input-wrapper .search-box-refresh-btn:hover {
+	opacity: 1;
+	background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1));
+}
+
+.search-box-input-wrapper .search-box-refresh-btn svg {
+	width: 14px;
+	height: 14px;
+	display: block;
+}
